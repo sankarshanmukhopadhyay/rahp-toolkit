@@ -47,6 +47,9 @@ def render(path):
     rfs=rr.get("findings") or []; sfs=sr.get("findings") or []
     pairs=strongest_pairs(rfs,sfs)
     target=c.get("target") or {}; against=c.get("reviewed_against") or {}
+    scope = sr.get('external_alignment_scope')
+    documentary = isinstance(scope, dict) and scope.get('status') == 'not-assessed'
+    context = "shared RAHP risk and control references" if documentary else "shared canonical RAHP context"
     lines=[f"# {cell(c.get('title'))}","",
       "> Generated from the linked RAHP pressure-test and security-hardening YAML records. This report is a cross-lens synthesis, not a third independent test.","",
       "## Review metadata","",
@@ -61,8 +64,11 @@ def render(path):
       f"| Engine contract | `{cell(against.get('engine_contract'))}` |",
       f"| Engine/method revalidated on | {cell(against.get('revalidated_on'))} |","",
       "## How to read the combined view","",
-      "The RAHP lens asks what harms, governance failures, assurance gaps, and affected-party consequences remain. The security lens asks how an adversary or compromised component can violate a security property. The synthesis below uses shared canonical RAHP context as a heuristic, weighted toward shared risks and guardrails. It shows only the strongest connections and does not imply that paired findings are identical.","",
-      "## Strongest cross-lens connections",""]
+      f"The RAHP lens asks what harms, governance failures, assurance gaps, and affected-party consequences remain. The security lens asks how an adversary or compromised component can violate a security property. The synthesis below uses {context} as a heuristic, weighted toward shared risks and guardrails. It shows only the strongest connections and does not imply that paired findings are identical.","",
+    ]
+    if documentary:
+        lines += [f"**External standards alignment not assessed.** {cell(scope.get('reason'))}", ""]
+    lines += ["## Strongest cross-lens connections", ""]
     if not pairs:
         lines += ["No cross-lens overlaps are recorded yet. This is normal for an in-progress scaffold or where the two lenses identify genuinely distinct concerns.",""]
     else:

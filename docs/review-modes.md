@@ -125,3 +125,16 @@ The digest identifies a retained copy. Publisher attribution, current applicabil
 ### Deployment-local references
 
 Pressure-test validation may resolve deployment-local catalogue IDs from `instances/<id>/data/` without importing them into the bundled DTG `data/` catalogue. Rendering preserves that authority boundary: a deployment-local record with an explicit `link` uses that deployment-owned link; without one, the renderer shows the ID and title as code rather than manufacturing a deep link into the DTG catalogue.
+
+
+### Unassessed external standards in documentary working reviews
+
+An in-progress retained-document working review can declare an explicit external-standards boundary in its security YAML:
+
+```yaml
+external_alignment_scope:
+  status: not-assessed
+  reason: "This documentary pass examines the retained guide. External standards clauses were outside its scope."
+```
+
+All findings in that security review must remain open and omit per-finding `external_alignment`. A linked combined review stays in progress. Both reports display the limitation. Promotion is blocked while that scope is present. A retained-document security record must pass ordinary validation before it can be promoted. Git reviews and curated exemplars continue to require external alignments. Validation in documentary mode establishes record and reference consistency within the stated scope.

@@ -93,7 +93,11 @@ def linked_records(root, path, *, strict=False):
         if mode == "security" and not working and record.parent.name == "cross-spec":
             output = "COMPOSITION_THREAT_MODEL.md"
         checked_path(root, record.with_name(output), required=False)
-        other_target = load_review(record).get("target")
+        other_review = load_review(record)
+        if (mode == "security" and "external_alignment_scope" in other_review
+                and review.get("status") != "in-progress"):
+            raise ValueError(f"{path}: combined review must remain in-progress while security alignment is not assessed")
+        other_target = other_review.get("target")
         if not isinstance(other_target, dict):
             raise ValueError(f"{record}: review.target must be a mapping")
         if archive != archive_target(other_target):

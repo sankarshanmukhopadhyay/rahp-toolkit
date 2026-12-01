@@ -212,6 +212,13 @@ def cmd_promote(a):
         source = select_record(ROOT, a.mode, a.slug, "working")
         if a.mode == "combined":
             linked_records(ROOT, source, strict=True)
+        if a.mode in ("security", "combined"):
+            security_record = load_review(checked_path(ROOT, security_paths(a.slug, "working")[0]))
+            if "external_alignment_scope" in security_record:
+                raise ValueError("cannot promote a working review with external standards alignment not assessed")
+            if archive_target(security_record.get("target") or {}):
+                if rc := run_tool("validate_security_reviews.py", "--file", str(security_paths(a.slug, "working")[0])):
+                    raise SystemExit(rc)
         for source, dest in pairs:
             checked_path(ROOT, source)
             checked_path(ROOT, dest, required=False)

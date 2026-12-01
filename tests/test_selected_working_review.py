@@ -116,3 +116,53 @@ class SelectedReviewTests(unittest.TestCase):
         (self.working / "SECURITY_REVIEW.md").symlink_to(other)
         self.assertIn("symbolic link", self.selected("run", success=False))
         self.assertEqual(other.read_text(), "original")
+
+    def test_documentary_alignment_scope_requires_open_retained_working_case(self):
+        self.selected("init", "--title", "Archive", "--version", "draft", "--source-sha256",
+                      "a" * 64, "--source-uri", "https://example.org/guide", "--source-access",
+                      "Available by request", "--publisher-authenticity", "Unverified")
+        source = self.root / "examples/security-hardening/credential-spec/findings.yaml"
+        finding = yaml.safe_load(source.read_text())["review"]["findings"][0]
+        finding.pop("external_alignment")
+        path = self.working / "security-findings.yaml"
+        self.alter(path.name, lambda r: r.update(
+            findings=[finding], summary={"finding_count": 1, "open_count": 1},
+            external_alignment_scope={"status": "not-assessed", "reason": "Outside this documentary scope."},
+        ))
+        original = path.read_text()
+        self.assertIn("External standards alignment not assessed", self.selected("run"))
+        self.assertIn("**Not assessed.**", (self.working / "SECURITY_REVIEW.md").read_text())
+        combined_path = self.working / "COMBINED_REVIEW.md"
+        self.assertIn("External standards alignment not assessed", combined_path.read_text())
+        self.assertIn("cannot promote", self.selected("promote", success=False))
+        self.alter(path.name, lambda r: r.pop("external_alignment_scope"))
+        self.assertIn("external_alignment required", self.selected("promote", success=False))
+        self.assertFalse((self.root / "examples/combined/selected").exists())
+
+        changes = (
+            (lambda r: r.pop("external_alignment_scope"), "external_alignment required"),
+            (lambda r: r["external_alignment_scope"].update(reason="  "), "requires status not-assessed and a reason"),
+            (lambda r: r.update(status="complete"), "requires an in-progress retained-document"),
+            (lambda r: r["findings"][0].update(status="resolved"), "must remain open"),
+            (lambda r: r["findings"][0].update(external_alignment=[]), "conflicts with the review scope"),
+            (lambda r: r["findings"][0]["rahp"].update(risks=["EX-RK-UNKNOWN"]), "does not resolve"),
+        )
+        for change, diagnostic in changes:
+            with self.subTest(diagnostic=diagnostic):
+                path.write_text(original)
+                self.alter(path.name, change)
+                self.assertIn(diagnostic, self.selected("run", success=False))
+
+        path.write_text(original)
+        self.alter("combined-review.yaml", lambda r: r.update(status="complete"))
+        self.assertIn("combined review must remain in-progress", self.selected("run", success=False))
+        exemplar = self.root / "examples/security-hardening/selected"
+        exemplar.mkdir()
+        shutil.copy2(path, exemplar / "findings.yaml")
+        self.assertIn("requires an in-progress retained-document", self.cli(
+            "run", "--mode", "security", "--slug", "selected", "--storage", "exemplar", success=False))
+
+        self.init_git()
+        self.alter(path.name, lambda r: r.update(external_alignment_scope={
+            "status": "not-assessed", "reason": "Outside this documentary scope."}))
+        self.assertIn("requires an in-progress retained-document", self.selected("run", success=False))

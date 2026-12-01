@@ -30,7 +30,8 @@ def ref_index():
             if not title and kind=='assurance_tests':
                 c=str(r.get('pass_criterion') or '').strip()
                 title=(c[:90]+'…' if len(c)>90 else c) if c else 'Assurance test'
-            out[rid]={'title':str(title or rid),'href':str(r.get('link') or '')}
+            out[rid]={'title':str(title or rid),'href':str(r.get('link') or ''),
+                      'catalogue_backed': path.parent == ROOT / 'data'}
     return out
 IDX=ref_index()
 
@@ -57,8 +58,10 @@ def refs(values):
     for rid in values:
         rid=str(rid); rec=IDX.get(rid); title=cell(rec.get('title') if rec else rid)
         if rec:
-            href=rec.get('href') or f'{CATALOGUE_RELATIVE}#{rid}'
-            bits.append(f'[{rid} — {title}]({href})')
+            href = rec.get('href')
+            if not href and rec['catalogue_backed']:
+                href = f'{CATALOGUE_RELATIVE}#{rid}'
+            bits.append(f'[{rid} — {title}]({href})' if href else f'`{rid}` — {title}')
         else:
             bits.append(f'`{rid}`')
     return ', '.join(bits)
@@ -97,6 +100,10 @@ def render(review, source_name='findings.yaml'):
     if target.get('secondary_commit'): lines.append(f"| Secondary target commit | `{cell(target.get('secondary_commit'))}` |")
     lines += [f"| Source paths | {', '.join(f'`{cell(x)}`' for x in target.get('source_paths') or []) or '—'} |",'',
               '## Overall assessment','',para(summary.get('overall_assessment')),'']
+    scope = review.get('external_alignment_scope')
+    if isinstance(scope, dict) and scope.get('status') == 'not-assessed':
+        lines += ['## External standards coverage', '',
+                  f"**Not assessed.** {para(scope.get('reason'))}", '']
     standards={}
     for f in findings:
         for a in f.get('external_alignment') or []:
