@@ -11,6 +11,9 @@ import argparse
 import os
 import pathlib
 import re
+
+from review_selection import checked_path
+from review_target import archive_target, target_rows
 import sys
 from typing import Any
 
@@ -149,13 +152,15 @@ def render_review(review: dict[str, Any]) -> str:
         f"| Status | {md_cell(review.get('status'))} |",
         f"| Title | {md_cell(review.get('title'))} |",
         f"| Reviewed on | {md_cell(review.get('reviewed_on'))} |",
-        f"| Target repository | `{md_cell(target.get('repository'))}` |",
     ]
     if target.get("document"):
         lines.append(f"| Target document | {md_cell(target.get('document'))} |")
+    provenance = target_rows(target, md_cell)
+    # Keep the established Git exemplar row order.
+    if not archive_target(target):
+        lines.insert(len(lines) - bool(target.get("document")), provenance.pop(0))
+    lines.extend(provenance)
     lines += [
-        f"| Target version | {md_cell(target.get('version'))} |",
-        f"| Target commit | `{md_cell(target.get('commit'))}` |",
         f"| Target source paths | {code_list(target.get('source_paths'))} |",
     ]
     repositories = target.get("repositories") or {}
@@ -309,7 +314,7 @@ def expected_readme(yaml_path: pathlib.Path, current: str) -> str:
         if current.count(BEGIN) != 1 or current.count(END) != 1:
             raise ValueError("README must contain exactly one complete generated marker pair")
         pattern = re.compile(re.escape(BEGIN) + r".*?" + re.escape(END) + r"[ \t]*\n*", re.S)
-        return pattern.sub(rendered, current)
+        return pattern.sub(lambda _: rendered, current)
 
     # Existing examples place the generated record before their human interpretation.
     anchors = ["\n## What the pressure test found", "\n## Positive controls observed", "\n## Reproducing the review"]
@@ -332,7 +337,7 @@ def process(yaml_path: pathlib.Path, check: bool) -> bool:
     set_catalogue_relative(readme.parent)
     try:
         expected = expected_readme(yaml_path, current)
-    except ValueError as exc:
+    except (ValueError, AttributeError, TypeError, yaml.YAMLError) as exc:
         print(f"ERROR {readme.relative_to(ROOT)}: {exc}")
         return False
 
@@ -353,14 +358,23 @@ def main() -> int:
     global REFERENCE_INDEX
     REFERENCE_INDEX = load_reference_index()
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--file", type=pathlib.Path, action="append")
     parser.add_argument("--check", action="store_true", help="fail if a README generated block is missing or stale")
     args = parser.parse_args()
 
-    files = sorted(ROOT.glob("examples/**/pressure-test.yaml"))
+    files = [ROOT / path for path in args.file] if args.file else sorted(ROOT.glob("examples/**/pressure-test.yaml"))
     if not files:
         print("ERROR no examples/**/pressure-test.yaml files found")
         return 1
 
+    if args.file:
+        try:
+            for path in files:
+                checked_path(ROOT, path)
+                checked_path(ROOT, path.with_name("README.md"), required=False)
+        except (ValueError, OSError) as exc:
+            print(f"ERROR {exc}")
+            return 1
     ok = all(process(path, args.check) for path in files)
     if ok:
         action = "current" if args.check else "rendered"
