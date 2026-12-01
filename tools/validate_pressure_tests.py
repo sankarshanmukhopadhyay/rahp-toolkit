@@ -16,6 +16,8 @@ import sys
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Mapping
+from review_selection import load_review
+from review_target import archive_target, validate_archive_target
 from portable_catalogue import validate_block
 
 try:
@@ -126,6 +128,25 @@ def validate_target_provenance(target: dict, grade: str, prefix: str) -> list[st
     return errors
 
 
+def validate_git_target(target, review, rel):
+    errors = []
+    for field in ("repository", "version"):
+        if not target.get(field):
+            errors.append(f"{rel}: review.target.{field} is required")
+    commit = str(target.get("commit") or "")
+    evidence_pin = str(target.get("evidence_pin") or "")
+    if not commit and not evidence_pin:
+        errors.append(f"{rel}: review.target requires commit or evidence_pin")
+    if commit and not re.fullmatch(r"[0-9a-fA-F]{40}", commit):
+        errors.append(f"{rel}: review.target.commit must be a full 40-character commit SHA")
+    grade = str(review.get("evidence_grade") or "source-pinned")
+    if grade == "source-pinned" and not commit:
+        errors.append(f"{rel}: source-pinned assessment requires review.target.commit")
+    errors.extend(validate_target_provenance(target, grade, str(rel)))
+
+    return errors
+
+
 def resolve_files(values: list[pathlib.Path] | None) -> list[pathlib.Path]:
     if not values:
         return sorted(ROOT.glob("examples/**/pressure-test.yaml"))
@@ -147,10 +168,10 @@ def validate_files(
 
     for path in files:
         rel = path.relative_to(ROOT)
-        doc = load_yaml(path)
-        review = doc.get("review")
-        if not isinstance(review, dict):
-            errors.append(f"{rel}: missing review mapping")
+        try:
+            review = load_review(path)
+        except (ValueError, OSError, yaml.YAMLError) as exc:
+            errors.append(f"{rel}: {exc}")
             continue
 
         for field in ("id", "status", "title", "reviewed_on", "target", "reviewed_against"):
@@ -161,21 +182,21 @@ def validate_files(
             errors.append(f"{rel}: review.status={review.get('status')!r} is not permitted")
 
         target = review.get("target") or {}
-        for field in ("repository", "version"):
-            if not target.get(field):
-                errors.append(f"{rel}: review.target.{field} is required")
-        commit = str(target.get("commit") or "")
-        evidence_pin = str(target.get("evidence_pin") or "")
-        if not commit and not evidence_pin:
-            errors.append(f"{rel}: review.target requires commit or evidence_pin")
-        if commit and not re.fullmatch(r"[0-9a-fA-F]{40}", commit):
-            errors.append(f"{rel}: review.target.commit must be a full 40-character commit SHA")
-        grade = str(review.get("evidence_grade") or "source-pinned")
-        if grade == "source-pinned" and not commit:
-            errors.append(f"{rel}: source-pinned assessment requires review.target.commit")
-        errors.extend(validate_target_provenance(target, grade, str(rel)))
+        if not isinstance(target, dict):
+            errors.append(f"{rel}: review.target must be a mapping")
+            continue
+        if archive_target(target):
+            try:
+                validate_archive_target(target)
+                if review.get("evidence_grade") == "source-pinned":
+                    raise ValueError("the source-pinned evidence grade requires Git provenance")
+            except ValueError as exc:
+                errors.append(f"{rel}: {exc}")
+        else:
+            errors.extend(validate_git_target(target, review, rel))
 
         against = review.get("reviewed_against") or {}
+
         if not against.get("rahp_version"):
             errors.append(f"{rel}: review.reviewed_against.rahp_version is required")
 
@@ -300,6 +321,7 @@ def main() -> int:
             "files while loading shared catalogues only once."
         ),
     )
+    ap.add_argument("--check-render", action="store_true", help="also check Markdown for selected files")
     args = ap.parse_args()
     files = resolve_files(args.file)
 
@@ -307,6 +329,11 @@ def main() -> int:
         files,
         render_repository=not bool(args.file),
     )
+    if args.file and args.check_render and not errors:
+        arguments = [value for path in files for value in ("--file", str(path))]
+        renderer = ROOT / "tools" / "render_pressure_tests.py"
+        if subprocess.run([sys.executable, str(renderer), "--check", *arguments], cwd=ROOT).returncode:
+            errors.append("selected generated Markdown is missing or stale")
 
     if errors:
         for error in errors:
@@ -324,7 +351,8 @@ def main() -> int:
     ]
     print(
         f"Pressure-test validation clean: {len(files)} review file(s), "
-        f"{findings_seen} finding(s), all references resolved, Markdown current."
+        f"{findings_seen} finding(s), all references resolved."
+        + (" Markdown current." if not args.file or args.check_render else "")
     )
     print(f"  risk catalogues: {', '.join(risk_catalogues)}")
     return 0

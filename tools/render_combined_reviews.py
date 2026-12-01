@@ -2,21 +2,16 @@
 """Render combined RAHP + security review synthesis reports."""
 from __future__ import annotations
 import argparse, pathlib, re, sys
-from typing import Any
+from review_selection import checked_path, combined_files, linked_records, load_review
+from review_target import target_rows
 try: import yaml
 except ImportError: sys.exit("render_combined_reviews.py requires PyYAML")
 
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 
-def load(p):
-    with p.open(encoding="utf-8") as fh:return yaml.safe_load(fh) or {}
-
 def cell(v):
     if v is None:return "—"
     return re.sub(r"\s+"," ",str(v).strip()).replace("|","\\|") or "—"
-
-def resolve(base:pathlib.Path,rel:str)->pathlib.Path:
-    return (base/rel).resolve()
 
 def overlap_detail(rf,sf):
     rahp=sf.get("rahp") or {}
@@ -45,10 +40,10 @@ def strongest_pairs(rfs,sfs):
     return pairs
 
 def render(path):
-    c=(load(path).get("review") or {})
-    rp=resolve(path.parent,str(c.get("rahp_review") or ""))
-    sp=resolve(path.parent,str(c.get("security_review") or ""))
-    rr=(load(rp).get("review") or {}); sr=(load(sp).get("review") or {})
+    c = load_review(path)
+    links = linked_records(ROOT, path)
+    rr = load_review(links["rahp"])
+    sr = load_review(links["security"])
     rfs=rr.get("findings") or []; sfs=sr.get("findings") or []
     pairs=strongest_pairs(rfs,sfs)
     target=c.get("target") or {}; against=c.get("reviewed_against") or {}
@@ -59,9 +54,7 @@ def render(path):
       f"| Combined review | `{cell(c.get('id'))}` |",
       f"| Status | {cell(c.get('status'))} |",
       f"| Reviewed on | {cell(c.get('reviewed_on'))} |",
-      f"| Target | `{cell(target.get('repository'))}` |",
-      f"| Version | {cell(target.get('version'))} |",
-      f"| Commit | `{cell(target.get('commit'))}` |",
+      *target_rows(target, cell, labels=("Target", "Version", "Commit")),
       f"| RAHP review | `{cell(rr.get('id'))}` — {len(rfs)} finding(s) |",
       f"| Security review | `{cell(sr.get('id'))}` — {len(sfs)} finding(s) |",
       f"| RAHP version | `{cell(against.get('rahp_version'))}` |",
@@ -90,13 +83,22 @@ def render(path):
     return "\n".join(lines).rstrip()+"\n"
 
 def main():
-    ap=argparse.ArgumentParser(); ap.add_argument("--check",action="store_true"); ap.add_argument("--slug"); a=ap.parse_args()
-    files=sorted(ROOT.glob("examples/combined/**/combined-review.yaml"))
-    if a.slug: files=[p for p in files if p.parent.name==a.slug]
+    ap=argparse.ArgumentParser(); ap.add_argument("--check",action="store_true")
+    selection = ap.add_mutually_exclusive_group()
+    selection.add_argument("--slug")
+    selection.add_argument("--file", type=pathlib.Path)
+    a=ap.parse_args()
+    try:
+        files = combined_files(ROOT, a.file, a.slug)
+    except (ValueError, OSError) as exc:
+        print(f"ERROR {exc}")
+        return 1
     stale=[]
     for y in files:
         out=y.with_name("COMBINED_REVIEW.md")
-        try: expected=render(y)
+        try:
+            checked_path(ROOT, out, required=False)
+            expected = render(y)
         except Exception as e: print(f"ERROR {y.relative_to(ROOT)}: {e}"); stale.append(y); continue
         current=out.read_text(encoding="utf-8") if out.exists() else ""
         if current!=expected:

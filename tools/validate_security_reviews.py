@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Validate canonical RAHP security-hardening review records."""
 from __future__ import annotations
-import pathlib,re,subprocess,sys
+import argparse,pathlib,re,subprocess,sys
 from portable_catalogue import validate_block
+from review_selection import checked_path, load_review
+from review_target import archive_target, validate_archive_target
 try:
     import yaml
 except ImportError:
@@ -21,6 +23,9 @@ def vocab(name):
     return {str(x.get('value')) if isinstance(x,dict) else str(x) for x in v}
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--file', type=pathlib.Path)
+    args = parser.parse_args()
     errors=[]
     known={'risks':ids('risks.yaml'),'controls':ids('controls.yaml'),'guardrails':ids('guardrails.yaml'),'assurance_tests':ids('assurance-tests.yaml')}
     external_records=load(ROOT/'data'/'external-standards.yaml').get('records') or []
@@ -39,17 +44,33 @@ def main():
     relationships=vocab('external_alignment_relationship')
     planes=vocab('security_control_plane'); exploit=vocab('security_exploitability'); impacts=vocab('security_impact'); detect=vocab('security_detectability'); prop=vocab('security_propagation')
     sev={'Low','Medium','High','Critical'}; statuses={'in-progress','complete','open','monitoring','resolved','superseded'}
-    total=0; alignment_total=0; files=sorted(ROOT.glob('examples/security-hardening/**/findings.yaml'))
-    if len(files)<3: errors.append(f'expected at least 3 security review files, found {len(files)}')
+    total=0; alignment_total=0; files=[ROOT / args.file] if args.file else sorted(ROOT.glob('examples/security-hardening/**/findings.yaml'))
+    if args.file is None and len(files)<3: errors.append(f'expected at least 3 security review files, found {len(files)}')
     for path in files:
-        rel=path.relative_to(ROOT); r=load(path).get('review')
-        if not isinstance(r,dict): errors.append(f'{rel}: missing review mapping'); continue
+        try:
+            if args.file:
+                checked_path(ROOT, path)
+            r = load_review(path)
+        except (ValueError, OSError, yaml.YAMLError) as exc:
+            errors.append(str(exc))
+            continue
+        rel = path.relative_to(ROOT)
         for k in ['id','status','title','reviewed_on','target','reviewed_against','summary']:
             if not r.get(k): errors.append(f'{rel}: review.{k} required')
         if 'findings' not in r or not isinstance(r.get('findings'),list):
             errors.append(f'{rel}: review.findings must be a list')
-        t=r.get('target') or {}; commit=str(t.get('commit') or '')
-        if not re.fullmatch(r'[0-9a-fA-F]{40}',commit): errors.append(f'{rel}: target.commit must be full 40-character SHA')
+            continue
+        t = r.get('target')
+        if not isinstance(t, dict):
+            errors.append(f'{rel}: review.target must be a mapping')
+            continue
+        if archive_target(t):
+            try:
+                validate_archive_target(t)
+            except ValueError as exc:
+                errors.append(f'{rel}: {exc}')
+        elif not re.fullmatch(r'[0-9a-fA-F]{40}', str(t.get('commit') or '')):
+            errors.append(f'{rel}: target.commit must be full 40-character SHA')
         if t.get('secondary_commit') and not re.fullmatch(r'[0-9a-fA-F]{40}',str(t['secondary_commit'])): errors.append(f'{rel}: target.secondary_commit must be full SHA')
         fs=r.get('findings') or []; seen=set()
         if not fs and r.get('status')!='in-progress':
@@ -95,7 +116,7 @@ def main():
     if errors:
         for e in errors: print('ERROR',e)
         print(f'\nSecurity-review validation failed: {len(errors)} error(s).'); return 1
-    rr=subprocess.run([sys.executable,str(ROOT/'tools'/'render_security_reviews.py'),'--check'],cwd=ROOT)
+    rr=subprocess.run([sys.executable,str(ROOT/'tools'/'render_security_reviews.py'),'--check', *(['--file', str(args.file)] if args.file else [])],cwd=ROOT)
     if rr.returncode:return rr.returncode
     print(f'Security-review validation clean: {len(files)} review file(s), {total} finding(s), {alignment_total} external alignment(s), RAHP and external-standard references resolved, Markdown current.')
     return 0

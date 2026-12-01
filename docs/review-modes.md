@@ -71,6 +71,7 @@ By default this produces one ignored working directory:
   security-findings.yaml
   SECURITY_REVIEW.md
   combined-review.yaml
+  COMBINED_REVIEW.md
 ```
 
 After accountable review, `review.py promote --mode combined --slug example-spec` may copy the maintained exemplar into the three `examples/` surfaces. Promotion is not required for a normal deployment assessment; durable deployment dispositions belong under `instances/<id>/reviews/`.
@@ -88,19 +89,19 @@ An `in-progress` scaffold may contain zero findings without breaking CI. Once th
 Render the selected review mode:
 
 ```bash
-python3 tools/review.py render --mode combined
+python3 tools/review.py render --mode combined --slug example-spec
 ```
 
 Validate it:
 
 ```bash
-python3 tools/review.py validate --mode combined
+python3 tools/review.py validate --mode combined --slug example-spec
 ```
 
 Render and validate in one command:
 
 ```bash
-python3 tools/review.py run --mode combined
+python3 tools/review.py run --mode combined --slug example-spec
 ```
 
 Inspect discovered review records:
@@ -109,7 +110,17 @@ Inspect discovered review records:
 python3 tools/review.py status
 ```
 
+With `--slug`, each command uses one selected working review or exemplar. A combined working review references its two sibling YAML files. Validation checks both lenses and all three generated Markdown files. Use `--storage working` or `--storage exemplar` when a slug exists in both. Omitting the slug processes committed exemplars in aggregate.
+
 The lower-level renderer and validator scripts remain available for automation and CI.
+
+### Retained documents
+
+Instead of `--repository` and `--commit`, initialize a retained-document review with `--source-sha256` (the 64 lowercase hexadecimal digits from the exact source bytes), `--source-uri` (the original publication locator), `--source-access` and `--publisher-authenticity`. Describe how an authorized reviewer can obtain the bytes and what is established about publisher attribution.
+
+The CLI records the digest in `target.evidence_pin` as `sha256:<hex>`. Each lens must carry the same source identity and limitations. Supply the retained bytes with `review.py run --mode combined --slug example-spec --source-archive guide.zip`. A digest mismatch fails before rendering or validation. Without that option, the CLI reports that the retained bytes remain unverified.
+
+The digest identifies a retained copy. Publisher attribution, current applicability, implementation assurance and independent acceptance require their own evidence. Keep restricted source bytes outside published examples. This representation applies to Toolkit review records.
 
 ### Deployment-local references
 

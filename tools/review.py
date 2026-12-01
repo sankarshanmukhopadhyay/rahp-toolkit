@@ -15,6 +15,8 @@ import argparse, datetime as dt, pathlib, re, shutil, subprocess, sys
 from typing import Any
 
 from rahp_version import stable_release
+from review_selection import checked_path, linked_records, load_review, select_record
+from review_target import archive_target, validate_archive_target, verify_archive
 
 try:
     import yaml
@@ -50,7 +52,7 @@ def security_paths(slug:str, storage:str="exemplar"):
         d=ROOT/".rahp"/"reviews"/slug
         return d/"security-findings.yaml",d/"SECURITY_REVIEW.md"
     d=ROOT/"examples"/"security-hardening"/slug
-    return d/"findings.yaml",d/"SECURITY_REVIEW.md"
+    return d/"findings.yaml", d/("COMPOSITION_THREAT_MODEL.md" if slug == "cross-spec" else "SECURITY_REVIEW.md")
 
 def combined_paths(slug:str, storage:str="exemplar"):
     if storage=="working":
@@ -60,7 +62,12 @@ def combined_paths(slug:str, storage:str="exemplar"):
     return d/"combined-review.yaml",d/"COMBINED_REVIEW.md"
 
 def base_target(a):
-    t={"repository":a.repository,"version":a.version,"commit":a.commit,"source_paths":a.source_path or []}
+    t = {"version": a.version, "source_paths": a.source_path or []}
+    if a.source_sha256 is None:
+        t.update(repository=a.repository, commit=a.commit)
+    else:
+        t.update(evidence_pin=f"sha256:{a.source_sha256}", source_uri=a.source_uri,
+                 source_access=a.source_access, publisher_authenticity=a.publisher_authenticity)
     if getattr(a,"document",None): t["document"]=a.document
     return t
 
@@ -100,7 +107,7 @@ def init_combined(a):
     data={"review":{
         "id":a.combined_id or "COMB-DRAFT","status":"in-progress","title":f"{a.title} combined RAHP + security review",
         "reviewed_on":a.reviewed_on,
-        "target":{"repository":a.repository,"version":a.version,"commit":a.commit},
+        "target":base_target(a),
         "rahp_review":("pressure-test.yaml" if a.storage=="working" else f"../../{a.slug}/pressure-test.yaml"),
         "security_review":("security-findings.yaml" if a.storage=="working" else f"../../security-hardening/{a.slug}/findings.yaml"),
         "summary":"Generated cross-lens synthesis. Add reviewer interpretation in notes when useful.",
@@ -110,7 +117,27 @@ def init_combined(a):
 
 def cmd_init(a):
     if not slug_ok(a.slug): raise SystemExit("--slug must use lowercase letters, digits and single hyphens")
-    if not re.fullmatch(r"[0-9a-fA-F]{40}",a.commit): raise SystemExit("--commit must be a full 40-character SHA")
+    for paths in {"rahp": [rahp_paths], "security": [security_paths],
+                  "combined": [rahp_paths, security_paths, combined_paths]}[a.mode]:
+        try:
+            for path in paths(a.slug, a.storage):
+                checked_path(ROOT, path, required=False)
+            canonical, _ = paths(a.slug, a.storage)
+            if canonical.exists() and not a.force:
+                raise ValueError(f"{canonical.relative_to(ROOT)} already exists; use --force to replace")
+        except ValueError as exc:
+            raise SystemExit(f"ERROR {exc}")
+    if a.source_sha256 is not None:
+        if a.repository or a.commit:
+            raise SystemExit("--source-sha256 is mutually exclusive with --repository and --commit")
+        try:
+            validate_archive_target(base_target(a))
+        except ValueError as exc:
+            raise SystemExit(f"ERROR {exc}")
+    elif not a.repository or not re.fullmatch(r"[0-9a-fA-F]{40}", a.commit or ""):
+        raise SystemExit("Git targets require --repository and --commit with a full 40-character SHA")
+    elif any(value is not None for value in (a.source_uri, a.source_access, a.publisher_authenticity)):
+        raise SystemExit("retained source metadata requires --source-sha256")
     if a.mode=="rahp": init_rahp(a)
     elif a.mode=="security": init_security(a)
     else: init_combined(a)
@@ -122,28 +149,53 @@ def cmd_init(a):
         print("Run `python3 tools/review.py render --mode %s%s` to render the human-readable view." %
               (a.mode, f" --slug {a.slug}" if a.mode=="combined" else ""))
 
-def cmd_render(a):
-    rc=0
-    if a.mode in ("rahp","combined"): rc=max(rc,run_tool("render_pressure_tests.py"))
-    if a.mode in ("security","combined"): rc=max(rc,run_tool("render_security_reviews.py"))
-    if a.mode=="combined": rc=max(rc,run_tool("render_combined_reviews.py",*(["--slug",a.slug] if a.slug else [])))
-    raise SystemExit(rc)
+def selected_records(a):
+    if a.slug is None:
+        return {}
+    path = select_record(ROOT, a.mode, a.slug, a.storage)
+    if a.mode == "combined":
+        return {**linked_records(ROOT, path, strict=True), "combined": path}
+    return {a.mode: path}
 
-def cmd_validate(a):
-    rc=0
-    if a.mode in ("rahp","combined"): rc=max(rc,run_tool("validate_pressure_tests.py"))
-    if a.mode in ("security","combined"): rc=max(rc,run_tool("validate_security_reviews.py"))
-    if a.mode=="combined": rc=max(rc,run_tool("validate_combined_reviews.py"))
-    raise SystemExit(rc)
 
-def cmd_run(a):
-    # Render first, then validate. This is orchestration, not automated analysis.
-    class X: pass
-    x=X(); x.mode=a.mode; x.slug=a.slug
-    try: cmd_render(x)
-    except SystemExit as e:
-        if e.code: raise
-    cmd_validate(x)
+def process_review(a, operation, records):
+    scripts = {"rahp": "pressure_tests", "security": "security_reviews", "combined": "combined_reviews"}
+    modes = scripts if a.mode == "combined" else (a.mode,)
+    result = 0
+    for mode in modes:
+        options = []
+        if mode in records:
+            options = ["--file", str(records[mode])]
+            if mode == "rahp" and operation == "validate":
+                options += ["--check-render"]
+        rc = run_tool(f"{operation}_{scripts[mode]}.py", *options)
+        if rc and records:
+            return rc
+        result = max(result, rc)
+    return result
+
+
+def cmd_process(a):
+    try:
+        records = selected_records(a)
+        if records:
+            target = load_review(records[a.mode]).get("target")
+            if not isinstance(target, dict):
+                raise ValueError("selected review.target must be a mapping")
+            if archive_target(target):
+                validate_archive_target(target)
+                if a.source_archive:
+                    verify_archive(target, a.source_archive)
+                    print("Retained source SHA-256 verified against supplied bytes.", flush=True)
+                else:
+                    print("Retained source bytes unverified: no --source-archive supplied.", flush=True)
+            elif a.source_archive:
+                raise ValueError("--source-archive requires a retained-document target")
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        raise SystemExit(f"ERROR {exc}")
+    for operation in ("render", "validate") if a.command == "run" else (a.command,):
+        if rc := process_review(a, operation, records):
+            raise SystemExit(rc)
 
 def cmd_promote(a):
     if not slug_ok(a.slug): raise SystemExit("--slug must use lowercase letters, digits and single hyphens")
@@ -156,10 +208,32 @@ def cmd_promote(a):
         pairs += [(src/"security-findings.yaml", security_paths(a.slug,"exemplar")[0]), (src/"SECURITY_REVIEW.md", security_paths(a.slug,"exemplar")[1])]
     if a.mode=="combined":
         pairs += [(src/"combined-review.yaml", combined_paths(a.slug,"exemplar")[0])]
-    for source,dest in pairs:
-        if not source.exists(): raise SystemExit(f"missing working review file: {source.relative_to(ROOT)}")
-        if dest.exists() and not a.force: raise SystemExit(f"{dest.relative_to(ROOT)} exists; use --force")
-        dest.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(source,dest); print(f"[promote] {dest.relative_to(ROOT)}")
+    try:
+        source = select_record(ROOT, a.mode, a.slug, "working")
+        if a.mode == "combined":
+            linked_records(ROOT, source, strict=True)
+        for source, dest in pairs:
+            checked_path(ROOT, source)
+            checked_path(ROOT, dest, required=False)
+            if dest.exists() and not a.force:
+                raise ValueError(f"{dest.relative_to(ROOT)} exists; use --force")
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        raise SystemExit(f"ERROR {exc}")
+    for source, dest in pairs:
+        if dest.name == "combined-review.yaml":
+            data = load(source)
+            data["review"].update(
+                rahp_review=f"../../{a.slug}/pressure-test.yaml",
+                security_review=f"../../security-hardening/{a.slug}/findings.yaml",
+            )
+            dump(dest, data)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dest)
+        print(f"[promote] {dest.relative_to(ROOT)}")
+    a.storage = "exemplar"
+    if rc := process_review(a, "render", selected_records(a)):
+        raise SystemExit(rc)
     print("Promotion creates a curated exemplar. Deployment dispositions should instead use compact instance review records and evidence manifests.")
 
 def cmd_status(a):
@@ -189,8 +263,12 @@ def main():
     ip=sub.add_parser("init",help="scaffold a new review")
     ip.add_argument("--mode",choices=["rahp","security","combined"],required=True)
     ip.add_argument("--slug",required=True); ip.add_argument("--title",required=True)
-    ip.add_argument("--repository",required=True); ip.add_argument("--version",required=True)
-    ip.add_argument("--commit",required=True); ip.add_argument("--document")
+    ip.add_argument("--repository"); ip.add_argument("--version",required=True)
+    ip.add_argument("--commit"); ip.add_argument("--document")
+    ip.add_argument("--source-sha256", help="lowercase SHA-256 of the retained source bytes")
+    ip.add_argument("--source-uri", help="original publication locator for the retained source")
+    ip.add_argument("--source-access", help="how reviewers can obtain the retained source, including restrictions")
+    ip.add_argument("--publisher-authenticity", help="evidence and limitations for publisher attribution")
     ip.add_argument("--source-path",action="append",default=[])
     ip.add_argument("--reviewed-on",default=dt.date.today().isoformat())
     ip.add_argument("--rahp-repository",default="sankarshanmukhopadhyay/rahp-toolkit")
@@ -199,14 +277,19 @@ def main():
     ip.add_argument("--storage",choices=["working","exemplar"],default="working",help="working keeps run artefacts under ignored .rahp/; exemplar writes to examples/")
     ip.add_argument("--force",action="store_true"); ip.set_defaults(func=cmd_init)
 
-    for name,func in [("render",cmd_render),("validate",cmd_validate),("run",cmd_run)]:
+    for name in ("render", "validate", "run"):
         p=sub.add_parser(name,help=f"{name} review outputs")
         p.add_argument("--mode",choices=["rahp","security","combined"],required=True)
-        p.add_argument("--slug",help="limit combined rendering to one target slug")
-        p.set_defaults(func=func)
+        p.add_argument("--slug", help="select one review in the requested storage (default: auto-detect)")
+        p.add_argument("--storage", choices=["working", "exemplar"], help="disambiguate a selected slug")
+        p.add_argument("--source-archive", type=pathlib.Path, help="verify supplied retained bytes against the selected target")
+        p.set_defaults(func=cmd_process)
     pr=sub.add_parser("promote",help="promote a working review into the curated examples corpus")
     pr.add_argument("--mode",choices=["rahp","security","combined"],required=True); pr.add_argument("--slug",required=True); pr.add_argument("--force",action="store_true"); pr.set_defaults(func=cmd_promote)
     st=sub.add_parser("status",help="show discovered committed exemplar review records"); st.set_defaults(func=cmd_status)
-    a=ap.parse_args(); a.func(a)
+    a=ap.parse_args()
+    if a.command in {"render", "validate", "run"} and (a.storage or a.source_archive) and not a.slug:
+        ap.error("--storage and --source-archive require --slug")
+    a.func(a)
 
 if __name__=="__main__": main()
