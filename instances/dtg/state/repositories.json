@@ -2,9 +2,9 @@
   "version": 1,
   "repositories": {
     "trustoverip/dtgwg-trust-tasks-tf": {
-      "sha": "ccb265eeb37b2f5d5c09ab1db56c897f147df0fc",
+      "sha": "3d878218cf39b53b64a50c15234bf21bfe11103d",
       "status": "active",
-      "observed_at": "2026-11-26T13:05:53.437987+00:00"
+      "observed_at": "2026-11-30T14:21:39.168174+00:00"
     },
     "trustoverip/dtgwg-htx-tf": {
       "sha": "1dfdff348720babec3aa39ade0571e85961bf998",
@@ -13,7 +13,7 @@
     },
     "trustoverip/dtgwg-ux-tf": {
       "status": "no-commits",
-      "observed_at": "2026-11-26T13:05:54.732728+00:00"
+      "observed_at": "2026-11-30T14:21:40.377187+00:00"
     },
     "trustoverip/dtgwg-general": {
       "sha": "610df666e0a237b109c3ed6656181f9d3479a45f",
@@ -36,13 +36,13 @@
       "observed_at": "2026-08-19T04:18:44.528668+00:00"
     },
     "trustoverip/dtgwg-rahp-tf": {
-      "sha": "8f6be0638fc1932abe5713263e26fee3929be147",
+      "sha": "a8f0e5aa8049ec65fa1723f80c96ec20b7cd22d7",
       "status": "active",
-      "observed_at": "2026-11-25T13:28:32.314738+00:00"
+      "observed_at": "2026-11-30T14:21:43.659816+00:00"
     },
     "trustoverip/dtgwg-rcards-tf": {
       "status": "no-commits",
-      "observed_at": "2026-11-26T13:05:57.361813+00:00"
+      "observed_at": "2026-11-30T14:21:43.882849+00:00"
     },
     "trustoverip/dtgwg-vds-tf": {
       "sha": "99eacacedd1729d20528a2ec65ff5288d103ec5e",
@@ -60,14 +60,14 @@
       "observed_at": "2026-11-25T13:28:34.654884+00:00"
     },
     "OpenVTC/openvtc": {
-      "sha": "4714c50f745ec5a9fd8a6f81f0f1378203a006b4",
+      "sha": "33dcf9ab42f5cc424cb033343ce4d4c046e04beb",
       "status": "active",
-      "observed_at": "2026-11-26T13:05:59.541686+00:00"
+      "observed_at": "2026-11-30T14:21:46.792990+00:00"
     },
     "OpenVTC/verifiable-trust-infrastructure": {
-      "sha": "0366ad0b3ce4604d2b4cd634cb93486c12dcff03",
+      "sha": "884c15d9ff01cb469cdcb9d1872608aef3ed94b7",
       "status": "active",
-      "observed_at": "2026-11-26T13:06:00.983559+00:00"
+      "observed_at": "2026-11-30T14:21:49.406617+00:00"
     },
     "sankarshanmukhopadhyay/dtgwg-cred-tf": {
       "sha": "200acbaa47a422b173652ed2c3dc961c4fbc9e7a",
