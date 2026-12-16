@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "gha-49721181412-1",
+  "fingerprint": "ac501d8a9e2a3fba75bc5c15",
+  "qualifying_events": [
+    "10a3f0ceccc9dc37a738",
+    "535c621f10d3d2d711f6",
+    "3a5af28a84925f85ad65",
+    "07e9c849e7aa0b4435c0",
+    "c509167f6d45e4f16431",
+    "9f4f32eb42c417d8cda5",
+    "edfa97ca9c7699f5c57b"
+  ],
+  "event_count": 7,
+  "recorded_at": "2026-12-16T04:49:46.122572+00:00",
+  "source": "rahp-dtg-gatherer"
+}
