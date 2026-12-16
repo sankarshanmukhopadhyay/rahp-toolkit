@@ -19,9 +19,9 @@ import yaml
 
 from assurance_fsm import new_run, transition, terminal_from_specialist
 from assurance_record import canonical_record, markdown
+from assessor_contract import validate_result as validate_portable_assessor_result
 
 ASSESSOR_SCHEMA = "rahp-assessor-result/v1"
-PORTABLE_OUTCOMES = {"PASS", "FAIL", "INDETERMINATE", "NOT_APPLICABLE"}
 
 
 def load(path: Path) -> dict[str, Any]:
@@ -33,18 +33,16 @@ def load(path: Path) -> dict[str, Any]:
 
 
 def validate_assessor(result: dict[str, Any]) -> list[str]:
-    errors=[]
-    if result.get("schema") != ASSESSOR_SCHEMA: errors.append(f"schema must be {ASSESSOR_SCHEMA}")
-    if not str(result.get("assessor") or "").strip(): errors.append("assessor is required")
-    if not str(result.get("assessment_id") or "").strip(): errors.append("assessment_id is required")
-    if not isinstance(result.get("outcome"),str) or result["outcome"] not in PORTABLE_OUTCOMES: errors.append("outcome must be portable")
-    for key in ("reason_code","residual_risk","action_required"):
-        if not str(result.get(key) or "").strip(): errors.append(f"{key} is required")
-    refs=result.get("evidence_used")
-    if not isinstance(refs,list) or any(not isinstance(ref,str) or not ref.strip() for ref in refs):
-        errors.append("evidence_used must be a list of nonempty strings")
-    elif len(set(refs)) != len(refs):
-        errors.append("evidence_used must not contain duplicate references")
+    # The portable schema is authoritative; contextual reconciliation is separate.
+    # Do not publish raw schema diagnostics containing caller-supplied values.
+    if validate_portable_assessor_result(result):
+        return ["assessor result violates the authoritative portable v1 schema"]
+    errors = []
+    for key in ("assessor", "assessment_id", "reason_code", "residual_risk", "action_required"):
+        if not result[key].strip():
+            errors.append(f"{key} must not be blank")
+    if any(not ref.strip() for ref in result["evidence_used"]):
+        errors.append("evidence_used must not contain blank references")
     return errors
 
 
@@ -107,9 +105,12 @@ def reconciliation_problems(spec: dict[str, Any], ledger: dict[str, Any],
             for pin in declared):
             errors.append("assessor source pins differ from configured source context")
     required=set((spec.get("assurance_contract") or {}).get("required_evidence",[]) or [])
-    if "complete" in ledger and ledger["complete"] is not True:
+    if (("complete" in ledger and ledger["complete"] is not True)
+            or ("orchestration_defects" in ledger and ledger["orchestration_defects"] != [])):
         errors.append("evidence ledger has unresolved orchestration defects")
     if assessor["outcome"] == "PASS" and (required or assessor["evidence_used"]):
+        if ledger.get("schema") != "rahp-evidence-probe-ledger/v1" or ledger.get("complete") is not True:
+            errors.append("positive evidence ledger lacks recognized schema or explicit completion")
         if not isinstance(target,dict):
             errors.append("positive evidence ledger lacks target binding")
         indexed=evidence_index(ledger)

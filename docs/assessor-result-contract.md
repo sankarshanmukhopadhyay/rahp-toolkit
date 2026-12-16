@@ -86,16 +86,23 @@ controllers. Do not infer them from this validator.
 
 ## Terminal clean-room reconciliation
 
-The terminal consumer (`tools/autonomous_assurance_controller.py`) checks declared
-context before accepting a portable assessor judgment. If the ledger declares a
+The terminal consumer (`tools/autonomous_assurance_controller.py`) first invokes
+the authoritative portable v1 validator, then checks declared context before
+accepting a portable assessor judgment. Schema-invalid fields cannot produce
+terminal PASS. The maintained assertion assessor now emits its previously
+top-level boundedness and confidence metadata under the existing `details`
+extension; this preserves the information without widening the v1 contract.
+Historical retained records remain unchanged. If the ledger declares a
 target, its repository and revision must match the configured target. Any
 declared assessor source pins must correspond to configured target or resource
 pins, including a declared artifact when present. Assessor-local identifiers and
 omitted optional v1 source pins remain compatible; this is not an assessment-ID
 authentication or complete source-provenance check.
 
-For PASS with required or cited evidence, the ledger must identify the target,
-each required evidence ID must be cited, and each cited ID must resolve to an
+For PASS with required or cited evidence, the ledger must declare
+`rahp-evidence-probe-ledger/v1`, explicit `complete: true`, and the target.
+A nonempty or malformed declared orchestration-defect list is incompatible
+even if the completion flag claims success. Each required evidence ID must be cited, and each cited ID must resolve to an
 executed ledger entry with a recognized observation result (`SATISFIED` or
 `ABSENT`). Duplicate ledger identities and explicitly incomplete orchestration
 prevent positive reconciliation. Missing or unrecognized required observations

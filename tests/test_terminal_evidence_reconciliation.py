@@ -89,7 +89,8 @@ class TerminalEvidenceReconciliationTests(unittest.TestCase):
         self.assertEqual('PASS', self.cli(spec, ledger, assessor)['outcome'])
 
     def test_missing_unknown_and_duplicate_evidence_is_not_success(self):
-        for kind in ('missing', 'unknown-result', 'null-result', 'not-executed', 'missing-target', 'duplicate', 'incomplete'):
+        for kind in ('missing', 'unknown-result', 'null-result', 'not-executed', 'missing-target', 'duplicate', 'incomplete',
+                     'missing-completion', 'wrong-schema', 'missing-schema', 'contradictory-defects'):
             with self.subTest(kind=kind):
                 spec, ledger, assessor = inputs()
                 if kind == 'missing':
@@ -104,9 +105,57 @@ class TerminalEvidenceReconciliationTests(unittest.TestCase):
                     del ledger['target']
                 elif kind == 'duplicate':
                     ledger['requirements'].append(copy.deepcopy(ledger['requirements'][0]))
-                else:
+                elif kind == 'incomplete':
                     ledger['complete'] = False
+                elif kind == 'missing-completion':
+                    del ledger['complete']
+                elif kind == 'wrong-schema':
+                    ledger['schema'] = 'unrecognized/v1'
+                elif kind == 'missing-schema':
+                    del ledger['schema']
+                else:
+                    ledger['orchestration_defects'] = ['required probe omitted']
                 self.assertEqual('INDETERMINATE', self.cli(spec, ledger, assessor)['outcome'])
+
+    def test_noncanonical_assessor_return_cannot_authorize_positive_result(self):
+        for key, value in (
+            ('assessor', 42), ('assessment_id', {'id': 'wrong-type'}),
+            ('reason_code', True), ('residual_risk', 42),
+            ('action_required', ['retest']), ('details', 'invalid'),
+            ('provenance', []), ('boundedness', 'legacy'),
+            ('confidence', 'legacy'), ('unexpected', 'field'),
+            ('assessor', ' '), ('evidence_used', [' ']),
+        ):
+            with self.subTest(key=key, value=value):
+                spec, ledger, assessor = inputs()
+                assessor[key] = value
+                result = self.cli(spec, ledger, assessor)
+                self.assertEqual('INDETERMINATE', result['outcome'])
+                self.assertEqual('contract-incompatible', result['reason_code'])
+
+    def test_maintained_assertion_producer_to_terminal_consumer(self):
+        for observation, expected in (('SATISFIED', 'PASS'), ('ABSENT', 'FAIL')):
+            with self.subTest(observation=observation):
+                spec, ledger, _ = inputs()
+                ledger['requirements'][0]['result'] = observation
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    config = {'requirement_ids': [RID], 'boundedness': 'only ER-1',
+                              'confidence': 'bounded by probe'}
+                    (root / 'config.json').write_text(json.dumps(config), encoding='utf-8')
+                    (root / 'ledger.json').write_text(json.dumps(ledger), encoding='utf-8')
+                    output = root / 'assessor.json'
+                    p = subprocess.run(
+                        [sys.executable, str(ROOT / 'tools/evidence_assertion_assessor.py'),
+                         '--config', str(root / 'config.json'), '--ledger', str(root / 'ledger.json'),
+                         '--output', str(output)], cwd=ROOT, text=True, capture_output=True, timeout=30)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    assessor = json.loads(output.read_text(encoding='utf-8'))
+                self.assertEqual({'boundedness': 'only ER-1', 'confidence': 'bounded by probe'},
+                                 assessor['details'])
+                self.assertNotIn('boundedness', assessor)
+                self.assertNotIn('confidence', assessor)
+                self.assertEqual(expected, self.cli(spec, ledger, assessor)['outcome'])
 
     def test_observation_absence_is_not_universally_failure(self):
         spec, ledger, assessor = inputs()
