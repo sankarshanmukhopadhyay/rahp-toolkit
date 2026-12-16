@@ -2,9 +2,9 @@
   "version": 1,
   "targets": {
     "decentralized-identity/cawg-identity-assertion@main": {
-      "sha": "5903cdd26c313746ee28eddaebe751a5cbfcf87a",
+      "sha": "77c5206d92344bfd6604b911fa06e06c272b7301",
       "status": "active",
-      "observed_at": "2026-11-22T23:32:47.440524+00:00"
+      "observed_at": "2026-12-16T04:49:46.994384+00:00"
     },
     "decentralized-identity/cawg-metadata-assertion@main": {
       "sha": "64069e062b6dfa1105844a773fdfd80a69356b72",
@@ -31,9 +31,9 @@
       "observed_at": "2026-08-14T00:00:00Z"
     },
     "c2pa-org/specifications@main": {
-      "sha": "d936d1f0af3355ba88ef8f7180898a598731379b",
+      "sha": "f7897617d9a7e68ac77a0d8dadd90b28d85352ed",
       "status": "active",
-      "observed_at": "2026-11-30T14:22:19.683478+00:00"
+      "observed_at": "2026-12-16T04:49:51.205315+00:00"
     },
     "decentralized-identity/cawg-identity-assertion@governance": {
       "sha": "5a2795bd752da9e60ef04536ec6eb44167c929eb",
